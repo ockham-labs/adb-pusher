@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Required for Electron's V8/JS engine under the hardened runtime -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+
+  <!-- Electron loads its own unsigned-by-Apple helper frameworks -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+
+  <!-- This is a non-sandboxed, direct-distribution (non-MAS) build, so
+       App Sandbox itself is off by default. These entitlements only
+       apply within the hardened runtime that Developer ID signing
+       requires. -->
+</dict>
+</plist>

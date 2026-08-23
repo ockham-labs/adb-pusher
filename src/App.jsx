@@ -19,7 +19,8 @@ function Icon({ name, className = 'w-4 h-4' }) {
     up: 'M12 19V5M5 12l7-7 7 7',
     plus: 'M12 5v14M5 12h14',
     file: 'M6 3h8l4 4v14a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1zM14 3v4h4',
-    trash: 'M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 13a1 1 0 001 1h8a1 1 0 001-1l1-13'
+    trash: 'M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 13a1 1 0 001 1h8a1 1 0 001-1l1-13',
+    download: 'M12 3v12m0 0l-4-4m4 4l4-4M4 21h16'
   };
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -34,7 +35,17 @@ function normalizeDir(p) {
   return p.replace(/\/{2,}/g, '/');
 }
 
-function FolderBrowser({ deviceId, initialPath, onCancel, onSelect }) {
+function FolderBrowser({
+  deviceId,
+  initialPath,
+  mode = 'destination', // 'destination' (pick a push target) | 'browse' (pull files/folders down)
+  pullingNames = [],
+  onStopPull,
+  onCancel,
+  onSelect,
+  onPullFile,
+  onPullFolder
+}) {
   const [currentPath, setCurrentPath] = useState(normalizeDir(initialPath || '/sdcard/'));
   const [folders, setFolders] = useState([]);
   const [files, setFiles] = useState([]);
@@ -109,7 +120,9 @@ function FolderBrowser({ deviceId, initialPath, onCancel, onSelect }) {
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 font-mono">
       <div className="bg-panel border border-line rounded-xl w-[480px] max-h-[70vh] flex flex-col overflow-hidden">
         <div className="px-4 py-3 border-b border-line">
-          <p className="text-[10px] uppercase tracking-wider text-paper/40">choose destination</p>
+          <p className="text-[10px] uppercase tracking-wider text-paper/40">
+            {mode === 'browse' ? 'browse device' : 'choose destination'}
+          </p>
           <div className="flex items-center gap-1 mt-1 text-xs flex-wrap">
             <button onClick={() => setCurrentPath('/')} className="text-phosphor hover:underline">/</button>
             {segments.map((seg, i) => (
@@ -125,6 +138,21 @@ function FolderBrowser({ deviceId, initialPath, onCancel, onSelect }) {
             ))}
           </div>
         </div>
+
+        {mode === 'browse' && pullingNames.length > 0 && (
+          <div className="px-4 py-2 border-b border-line bg-amber/5 flex items-center justify-between">
+            <span className="text-xs text-amber font-mono flex items-center gap-1.5">
+              <Icon name="refresh" className="w-3 h-3 animate-spin" />
+              pulling {pullingNames.length} item{pullingNames.length === 1 ? '' : 's'}&hellip;
+            </span>
+            <button
+              onClick={onStopPull}
+              className="text-xs text-rust border border-rust/40 rounded-full px-2.5 py-1 font-mono hover:bg-rust/10"
+            >
+              stop
+            </button>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto px-2 py-2">
           {currentPath !== '/' && (
@@ -144,48 +172,80 @@ function FolderBrowser({ deviceId, initialPath, onCancel, onSelect }) {
           )}
 
           {!loading &&
-            folders.map((name) => (
-              <div
-                key={`d-${name}`}
-                className="group flex items-center gap-2 pl-[7px] pr-2 py-1.5 rounded text-sm text-paper/80 border-l-2 border-transparent hover:border-phosphor hover:bg-line/60"
-              >
-                <button
-                  onClick={() => goInto(name)}
-                  className="flex items-center gap-2 flex-1 min-w-0 group-hover:text-phosphor group-hover:font-semibold"
+            folders.map((name) => {
+              const isPulling = pullingNames.includes(name);
+              return (
+                <div
+                  key={`d-${name}`}
+                  className="group flex items-center gap-2 pl-[7px] pr-2 py-1.5 rounded text-sm text-paper/80 border-l-2 border-transparent hover:border-phosphor hover:bg-line/60"
                 >
-                  <Icon name="folder" className="w-3.5 h-3.5 text-paper/40 shrink-0 group-hover:text-phosphor" />
-                  <span className="truncate">{name}</span>
-                </button>
-                <button
-                  onClick={() => setConfirmDelete({ name, kind: 'folder' })}
-                  className="text-paper/25 hover:text-rust shrink-0"
-                  title="Delete folder"
-                >
-                  <Icon name="trash" className="w-3.5 h-3.5" />
-                </button>
-                <Icon name="chevronRight" className="w-3 h-3 text-paper/20 shrink-0" />
-              </div>
-            ))}
+                  <button
+                    onClick={() => goInto(name)}
+                    className="flex items-center gap-2 flex-1 min-w-0 group-hover:text-phosphor group-hover:font-semibold"
+                  >
+                    <Icon name="folder" className="w-3.5 h-3.5 text-paper/40 shrink-0 group-hover:text-phosphor" />
+                    <span className="truncate">{name}</span>
+                  </button>
+                  {mode === 'browse' && (
+                    <button
+                      onClick={() => onPullFolder(currentPath, name)}
+                      disabled={isPulling}
+                      className="text-paper/25 hover:text-phosphor shrink-0 disabled:opacity-40"
+                      title="Pull folder to Mac"
+                    >
+                      <Icon
+                        name={isPulling ? 'refresh' : 'download'}
+                        className={`w-3.5 h-3.5 ${isPulling ? 'animate-spin' : ''}`}
+                      />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setConfirmDelete({ name, kind: 'folder' })}
+                    className="text-paper/25 hover:text-rust shrink-0"
+                    title="Delete folder"
+                  >
+                    <Icon name="trash" className="w-3.5 h-3.5" />
+                  </button>
+                  <Icon name="chevronRight" className="w-3 h-3 text-paper/20 shrink-0" />
+                </div>
+              );
+            })}
 
           {!loading &&
-            files.map((name) => (
-              <div
-                key={`f-${name}`}
-                className="group flex items-center gap-2 pl-[7px] pr-2 py-1.5 rounded text-sm text-paper/50 border-l-2 border-transparent hover:border-amber hover:bg-line/60"
-              >
-                <Icon name="file" className="w-3.5 h-3.5 text-paper/30 shrink-0 group-hover:text-amber" />
-                <span className="truncate flex-1 min-w-0 group-hover:text-paper group-hover:font-semibold">
-                  {name}
-                </span>
-                <button
-                  onClick={() => setConfirmDelete({ name, kind: 'file' })}
-                  className="text-paper/25 hover:text-rust shrink-0"
-                  title="Delete file"
+            files.map((name) => {
+              const isPulling = pullingNames.includes(name);
+              return (
+                <div
+                  key={`f-${name}`}
+                  className="group flex items-center gap-2 pl-[7px] pr-2 py-1.5 rounded text-sm text-paper/50 border-l-2 border-transparent hover:border-amber hover:bg-line/60"
                 >
-                  <Icon name="trash" className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+                  <Icon name="file" className="w-3.5 h-3.5 text-paper/30 shrink-0 group-hover:text-amber" />
+                  <span className="truncate flex-1 min-w-0 group-hover:text-paper group-hover:font-semibold">
+                    {name}
+                  </span>
+                  {mode === 'browse' && (
+                    <button
+                      onClick={() => onPullFile(currentPath, name)}
+                      disabled={isPulling}
+                      className="text-paper/25 hover:text-phosphor shrink-0 disabled:opacity-40"
+                      title="Pull file to Mac"
+                    >
+                      <Icon
+                        name={isPulling ? 'refresh' : 'download'}
+                        className={`w-3.5 h-3.5 ${isPulling ? 'animate-spin' : ''}`}
+                      />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setConfirmDelete({ name, kind: 'file' })}
+                    className="text-paper/25 hover:text-rust shrink-0"
+                    title="Delete file"
+                  >
+                    <Icon name="trash" className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
 
           {showNewFolder ? (
             <div className="flex items-center gap-1.5 px-2 py-1.5">
@@ -215,18 +275,38 @@ function FolderBrowser({ deviceId, initialPath, onCancel, onSelect }) {
         <div className="px-4 py-3 border-t border-line flex items-center justify-between gap-2">
           <span className="text-xs text-paper/40 truncate">{currentPath}</span>
           <div className="flex gap-2 shrink-0">
-            <button
-              onClick={onCancel}
-              className="text-xs text-paper/60 hover:text-paper border border-line rounded-full px-3 py-1.5"
-            >
-              cancel
-            </button>
-            <button
-              onClick={() => onSelect(currentPath)}
-              className="text-xs text-ink bg-phosphor hover:bg-phosphor/90 rounded-full px-3 py-1.5 font-semibold"
-            >
-              use this folder
-            </button>
+            {mode === 'browse' ? (
+              <>
+                <button
+                  onClick={onCancel}
+                  className="text-xs text-paper/60 hover:text-paper border border-line rounded-full px-3 py-1.5"
+                >
+                  close
+                </button>
+                <button
+                  onClick={() => onPullFolder(currentPath, null)}
+                  disabled={currentPath === '/' || isEmpty}
+                  className="text-xs text-ink bg-phosphor hover:bg-phosphor/90 rounded-full px-3 py-1.5 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  pull this whole folder
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={onCancel}
+                  className="text-xs text-paper/60 hover:text-paper border border-line rounded-full px-3 py-1.5"
+                >
+                  cancel
+                </button>
+                <button
+                  onClick={() => onSelect(currentPath)}
+                  className="text-xs text-ink bg-phosphor hover:bg-phosphor/90 rounded-full px-3 py-1.5 font-semibold"
+                >
+                  use this folder
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -267,9 +347,11 @@ export default function App() {
   const [selectedId, setSelectedId] = useState('');
   const [destPath, setDestPath] = useState(DEFAULT_DEST);
   const [isDragging, setIsDragging] = useState(false);
-  const [log, setLog] = useState([]); // {fileName, status, message, ts}
+  const [log, setLog] = useState([]); // {fileName, status, message, ts, direction}
   const [queue, setQueue] = useState([]); // pending display list while pushing
+  const [pullQueue, setPullQueue] = useState([]); // pending list while pulling (drives per-row spinners)
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [pullBrowserOpen, setPullBrowserOpen] = useState(false);
   const [justFinished, setJustFinished] = useState(null); // {requested, succeeded, failed} | null — brief banner
   const pollRef = useRef(null);
 
@@ -306,10 +388,23 @@ export default function App() {
       // as it moves from "copying" to "done"/"error".
       setLog((prev) => {
         const withoutExisting = prev.filter((e) => e.fileName !== data.fileName);
-        return [...withoutExisting, { ...data, ts: new Date().toLocaleTimeString() }];
+        return [...withoutExisting, { ...data, direction: 'push', ts: new Date().toLocaleTimeString() }];
       });
       if (data.status !== 'pushing') {
         setQueue((prev) => prev.filter((f) => f !== data.fileName));
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = window.electronAPI.onPullProgress((data) => {
+      setLog((prev) => {
+        const withoutExisting = prev.filter((e) => e.fileName !== data.fileName);
+        return [...withoutExisting, { ...data, direction: 'pull', ts: new Date().toLocaleTimeString() }];
+      });
+      if (data.status !== 'pulling') {
+        setPullQueue((prev) => prev.filter((f) => f !== data.fileName));
       }
     });
     return unsubscribe;
@@ -365,6 +460,55 @@ export default function App() {
 
   const handleStop = useCallback(async () => {
     await window.electronAPI.cancelPush();
+  }, []);
+
+  const runPull = useCallback(async (items) => {
+    if (items.length === 0) return;
+    setPullQueue(items.map((i) => i.fileName));
+    const results = await window.electronAPI.pullFiles(selectedId, items);
+
+    const requested = items.length;
+    const succeeded = results.filter((r) => r.status === 'done').length;
+    const failed = results.filter((r) => r.status === 'error').length;
+
+    setLog((prev) => [
+      ...prev,
+      {
+        isSummary: true,
+        direction: 'pull',
+        requested,
+        succeeded,
+        failed,
+        ts: new Date().toLocaleTimeString()
+      }
+    ]);
+  }, [selectedId]);
+
+  const handlePullFile = useCallback(
+    async (currentPath, name) => {
+      const remotePath = currentPath + name;
+      const res = await window.electronAPI.selectSaveFile(name);
+      if (res.canceled) return;
+      await runPull([{ remotePath, localPath: res.path, fileName: name, isFolder: false }]);
+    },
+    [runPull]
+  );
+
+  const handlePullFolder = useCallback(
+    async (currentPath, name) => {
+      // name is null when pulling the currently-open folder itself
+      // (the "pull this whole folder" footer button).
+      const remotePath = (name ? normalizeDir(currentPath + name) : currentPath).replace(/\/$/, '');
+      const folderName = name || currentPath.split('/').filter(Boolean).pop() || 'root';
+      const res = await window.electronAPI.selectFolder();
+      if (res.canceled) return;
+      await runPull([{ remotePath, localPath: res.path, fileName: folderName, isFolder: true }]);
+    },
+    [runPull]
+  );
+
+  const handleStopPull = useCallback(async () => {
+    await window.electronAPI.cancelPull();
   }, []);
 
   const selectedDevice = devices.find((d) => d.id === selectedId);
@@ -428,6 +572,15 @@ export default function App() {
           </div>
         </div>
 
+        <button
+          onClick={() => connected && setPullBrowserOpen(true)}
+          disabled={!connected}
+          className="flex items-center justify-center gap-2 text-xs text-paper/60 hover:text-phosphor border border-line hover:border-phosphor/40 rounded-lg px-3 py-2 font-mono disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+        >
+          <Icon name="download" className="w-3.5 h-3.5" />
+          pull files from device&hellip;
+        </button>
+
         {browserOpen && (
           <FolderBrowser
             deviceId={selectedId}
@@ -438,6 +591,19 @@ export default function App() {
               setBrowserOpen(false);
               window.electronAPI.setSettings({ lastDestPath: p });
             }}
+          />
+        )}
+
+        {pullBrowserOpen && (
+          <FolderBrowser
+            deviceId={selectedId}
+            initialPath="/storage/"
+            mode="browse"
+            pullingNames={pullQueue}
+            onStopPull={handleStopPull}
+            onCancel={() => setPullBrowserOpen(false)}
+            onPullFile={handlePullFile}
+            onPullFolder={handlePullFolder}
           />
         )}
 
@@ -519,6 +685,7 @@ export default function App() {
               .map((entry, i) => {
                 if (entry.isSummary) {
                   const allOk = entry.failed === 0;
+                  const verb = entry.direction === 'pull' ? 'downloaded' : 'copied';
                   return (
                     <div
                       key={`summary-${i}`}
@@ -529,18 +696,23 @@ export default function App() {
                       <span className="text-paper/30 w-16 shrink-0">{entry.ts}</span>
                       <Icon name={allOk ? 'check' : 'x'} className="w-3 h-3 shrink-0" />
                       <span className="font-semibold">
-                        {entry.requested} requested · {entry.succeeded} copied
+                        {entry.requested} requested · {entry.succeeded} {verb}
                         {entry.failed > 0 ? ` · ${entry.failed} failed` : ''}
                       </span>
                     </div>
                   );
                 }
 
+                const inProgress = entry.status === 'pushing' || entry.status === 'pulling';
+                const isPull = entry.direction === 'pull';
+                const progressWord = isPull ? 'downloading' : 'copying';
+                const doneWord = isPull ? 'downloaded' : 'copied';
+
                 return (
                   <div key={i} className="flex flex-col gap-0.5">
                     <div className="flex items-center gap-2">
                       <span className="text-paper/30 w-16 shrink-0">{entry.ts}</span>
-                      {entry.status === 'pushing' && (
+                      {inProgress && (
                         <Icon name="refresh" className="w-3 h-3 text-amber shrink-0 animate-spin" />
                       )}
                       {entry.status === 'done' && (
@@ -552,22 +724,19 @@ export default function App() {
                       <span className="text-paper/80 truncate flex-1">{entry.fileName}</span>
                       <span
                         className={`shrink-0 text-[11px] font-semibold ${
-                          entry.status === 'pushing'
-                            ? 'text-amber'
-                            : entry.status === 'done'
-                            ? 'text-phosphor'
-                            : 'text-rust'
+                          inProgress ? 'text-amber' : entry.status === 'done' ? 'text-phosphor' : 'text-rust'
                         }`}
                       >
-                        {entry.status === 'pushing' &&
+                        {inProgress &&
                           (entry.percent > 0
-                            ? `copying… ${entry.percent}%${entry.liveSpeed ? ` · ${entry.liveSpeed}` : ''}`
-                            : 'copying…')}
-                        {entry.status === 'done' && (entry.speed ? `copied ✓ · ${entry.speed}` : 'copied ✓')}
+                            ? `${progressWord}… ${entry.percent}%${entry.liveSpeed ? ` · ${entry.liveSpeed}` : ''}`
+                            : `${progressWord}…`)}
+                        {entry.status === 'done' &&
+                          (entry.speed ? `${doneWord} ✓ · ${entry.speed}` : `${doneWord} ✓`)}
                         {entry.status === 'error' && 'failed'}
                       </span>
                     </div>
-                    {entry.status === 'pushing' && entry.percent > 0 && (
+                    {inProgress && entry.percent > 0 && (
                       <div className="pl-[4.75rem] pr-1">
                         <div className="h-0.5 bg-line rounded-full overflow-hidden">
                           <div

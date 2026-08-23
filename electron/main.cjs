@@ -127,14 +127,13 @@ ipcMain.handle('dialog:selectFiles', async () => {
   return { canceled: false, paths: result.filePaths };
 });
 
-// ---- adb push with progress -------------------------------------------
-// Sends 'adb:push-progress' events back to the renderer: a 'pushing'
-// event with live percent as adb reports it (it writes lines like
-// "[ 45%] filename" to stderr during the transfer), then a final
-// 'done'/'error' event. adb also prints a summary line once finished —
-// e.g. "42.1 MB/s (52428800 bytes in 1.087s)" — which we parse out and
-// attach as `speed` so the UI can show real throughput rather than us
-// estimating it ourselves.
+// ---- shared adb transfer runner (used by both push and pull) -----------
+// Streams progress back to the renderer: a live 'pushing'/'pulling' event
+// with percent as adb reports it (it writes lines like "[ 45%] filename"
+// during the transfer), then a final 'done'/'error' event. adb also
+// prints a summary line once finished — e.g. "42.1 MB/s (52428800 bytes
+// in 1.087s)" — which we parse out and attach as `speed` so the UI can
+// show real throughput rather than us estimating it ourselves.
 const SPEED_RE = /([\d.]+\s*[KMGT]?B\/s)/i;
 const PERCENT_RE = /\[\s*(\d{1,3})%\]/;
 
@@ -148,6 +147,78 @@ function formatSpeed(bytesPerSec) {
     i += 1;
   }
   return `${val.toFixed(1)} ${units[i]}`;
+}
+
+function runAdbTransfer({ direction, deviceId, localArg, remoteArg, fileSize, fileName, sender, active }) {
+  const progressChannel = direction === 'push' ? 'adb:push-progress' : 'adb:pull-progress';
+  const inProgressStatus = direction === 'push' ? 'pushing' : 'pulling';
+
+  return new Promise((resolve) => {
+    const args =
+      direction === 'push'
+        ? ['-s', deviceId, 'push', localArg, remoteArg]
+        : ['-s', deviceId, 'pull', remoteArg, localArg];
+    const child = spawn(ADB, args);
+    active.child = child;
+    let combinedOutput = '';
+    let lastPercent = -1;
+    let lastBytes = 0;
+    let lastTime = Date.now();
+
+    const handleChunk = (buf) => {
+      const text = buf.toString();
+      combinedOutput += text;
+
+      // adb overwrites its progress line with \r; check the most
+      // recent one in this chunk for a percentage to report live.
+      const percentMatches = text.match(new RegExp(PERCENT_RE, 'g'));
+      if (percentMatches && percentMatches.length > 0) {
+        const last = percentMatches[percentMatches.length - 1];
+        const percent = parseInt(last.match(PERCENT_RE)[1], 10);
+        if (percent !== lastPercent) {
+          const now = Date.now();
+          const bytesNow = fileSize > 0 ? (percent / 100) * fileSize : 0;
+          const deltaTime = (now - lastTime) / 1000;
+          const deltaBytes = bytesNow - lastBytes;
+          const liveSpeed =
+            fileSize > 0 && deltaTime > 0 ? formatSpeed(deltaBytes / deltaTime) : null;
+
+          lastPercent = percent;
+          lastBytes = bytesNow;
+          lastTime = now;
+
+          sender.send(progressChannel, {
+            fileName,
+            status: inProgressStatus,
+            percent,
+            liveSpeed
+          });
+        }
+      }
+    };
+
+    child.stdout.on('data', handleChunk);
+    child.stderr.on('data', handleChunk);
+
+    child.on('close', (code) => {
+      if (code === 0) {
+        const speedMatch = combinedOutput.match(SPEED_RE);
+        resolve({ fileName, status: 'done', speed: speedMatch ? speedMatch[1] : null });
+      } else if (active.cancelled) {
+        resolve({ fileName, status: 'error', message: 'Cancelled by user' });
+      } else {
+        resolve({
+          fileName,
+          status: 'error',
+          message: combinedOutput.trim() || `exit code ${code}`
+        });
+      }
+    });
+
+    child.on('error', (err) => {
+      resolve({ fileName, status: 'error', message: err.message });
+    });
+  });
 }
 
 // Tracks the currently-running push batch so a cancel request from the
@@ -184,68 +255,15 @@ ipcMain.handle('adb:push', async (event, { deviceId, localPaths, destPath }) => 
 
     sender.send('adb:push-progress', { fileName, status: 'pushing', percent: 0 });
 
-    const result = await new Promise((resolve) => {
-      const args = ['-s', deviceId, 'push', localPath, destPath];
-      const child = spawn(ADB, args);
-      activePush.child = child;
-      let combinedOutput = '';
-      let lastPercent = -1;
-      let lastBytes = 0;
-      let lastTime = Date.now();
-
-      const handleChunk = (buf) => {
-        const text = buf.toString();
-        combinedOutput += text;
-
-        // adb overwrites its progress line with \r; check the most
-        // recent one in this chunk for a percentage to report live.
-        const percentMatches = text.match(new RegExp(PERCENT_RE, 'g'));
-        if (percentMatches && percentMatches.length > 0) {
-          const last = percentMatches[percentMatches.length - 1];
-          const percent = parseInt(last.match(PERCENT_RE)[1], 10);
-          if (percent !== lastPercent) {
-            const now = Date.now();
-            const bytesNow = fileSize > 0 ? (percent / 100) * fileSize : 0;
-            const deltaTime = (now - lastTime) / 1000;
-            const deltaBytes = bytesNow - lastBytes;
-            const liveSpeed =
-              fileSize > 0 && deltaTime > 0 ? formatSpeed(deltaBytes / deltaTime) : null;
-
-            lastPercent = percent;
-            lastBytes = bytesNow;
-            lastTime = now;
-
-            sender.send('adb:push-progress', {
-              fileName,
-              status: 'pushing',
-              percent,
-              liveSpeed
-            });
-          }
-        }
-      };
-
-      child.stdout.on('data', handleChunk);
-      child.stderr.on('data', handleChunk);
-
-      child.on('close', (code) => {
-        if (code === 0) {
-          const speedMatch = combinedOutput.match(SPEED_RE);
-          resolve({ fileName, status: 'done', speed: speedMatch ? speedMatch[1] : null });
-        } else if (activePush.cancelled) {
-          resolve({ fileName, status: 'error', message: 'Cancelled by user' });
-        } else {
-          resolve({
-            fileName,
-            status: 'error',
-            message: combinedOutput.trim() || `exit code ${code}`
-          });
-        }
-      });
-
-      child.on('error', (err) => {
-        resolve({ fileName, status: 'error', message: err.message });
-      });
+    const result = await runAdbTransfer({
+      direction: 'push',
+      deviceId,
+      localArg: localPath,
+      remoteArg: destPath,
+      fileSize,
+      fileName,
+      sender,
+      active: activePush
     });
 
     sender.send('adb:push-progress', result);
@@ -266,6 +284,90 @@ ipcMain.handle('adb:push', async (event, { deviceId, localPaths, destPath }) => 
 
   activePush = null;
   return results;
+});
+
+// ---- adb pull with progress ---------------------------------------------
+// Mirrors adb:push above, but downloads from device to Mac instead. Each
+// item is { remotePath, localPath, fileName, isFolder }. For files we
+// query the remote size first (via `stat`) so we can show a live speed
+// estimate the same way push does; folders skip that (percent-only, plus
+// the final actual speed adb reports once done).
+let activePull = null; // { cancelled: boolean, child: ChildProcess | null }
+
+ipcMain.handle('adb:cancel-pull', () => {
+  if (activePull) {
+    activePull.cancelled = true;
+    if (activePull.child) {
+      activePull.child.kill();
+    }
+  }
+  return { ok: true };
+});
+
+function getRemoteFileSize(deviceId, remotePath) {
+  return new Promise((resolve) => {
+    const remoteCmd = `stat -c%s ${shellQuote(remotePath)} 2>/dev/null`;
+    execFile(ADB, ['-s', deviceId, 'shell', remoteCmd], (err, stdout) => {
+      const n = parseInt((stdout || '').trim(), 10);
+      resolve(Number.isFinite(n) ? n : 0);
+    });
+  });
+}
+
+ipcMain.handle('adb:pull', async (event, { deviceId, items }) => {
+  const sender = event.sender;
+  const results = [];
+  activePull = { cancelled: false, child: null };
+
+  for (let i = 0; i < items.length; i += 1) {
+    if (activePull.cancelled) break;
+
+    const { remotePath, localPath, fileName, isFolder } = items[i];
+    const fileSize = isFolder ? 0 : await getRemoteFileSize(deviceId, remotePath);
+
+    sender.send('adb:pull-progress', { fileName, status: 'pulling', percent: 0 });
+
+    const result = await runAdbTransfer({
+      direction: 'pull',
+      deviceId,
+      localArg: localPath,
+      remoteArg: remotePath,
+      fileSize,
+      fileName,
+      sender,
+      active: activePull
+    });
+
+    sender.send('adb:pull-progress', result);
+    results.push(result);
+  }
+
+  if (activePull.cancelled) {
+    for (let i = results.length; i < items.length; i += 1) {
+      const fileName = items[i].fileName;
+      const cancelledResult = { fileName, status: 'error', message: 'Cancelled by user' };
+      sender.send('adb:pull-progress', cancelledResult);
+      results.push(cancelledResult);
+    }
+  }
+
+  activePull = null;
+  return results;
+});
+
+// ---- native dialogs for choosing where pulled files land on the Mac ----
+ipcMain.handle('dialog:selectSaveFile', async (event, { defaultName }) => {
+  const result = await dialog.showSaveDialog(mainWindow, { defaultPath: defaultName });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  return { canceled: false, path: result.filePath };
+});
+
+ipcMain.handle('dialog:selectFolder', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (result.canceled || result.filePaths.length === 0) return { canceled: true };
+  return { canceled: false, path: result.filePaths[0] };
 });
 
 // ---- adb shell: list directory on device ------------------------------

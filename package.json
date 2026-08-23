@@ -1,7 +1,7 @@
 {
   "name": "adb-pusher",
   "productName": "ADB Pusher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Drag-and-drop file transfer from macOS to Android via adb",
   "main": "electron/main.cjs",
   "private": true,

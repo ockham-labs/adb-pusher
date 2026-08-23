@@ -1,9 +1,10 @@
 # ADB Pusher
 
-A small macOS app for moving files onto an Android device over USB —
-drag and drop, or pick files/folders with a native dialog, and they get
-pushed straight to the device via `adb push`. Includes a destination
-folder browser (with delete), live transfer progress and speed, and a
+A small macOS app for moving files to and from an Android device over
+USB — drag and drop, or pick files/folders with a native dialog, and
+they get pushed straight to the device via `adb push`. Pull files or
+whole folders back the other way too, with a device-side folder
+browser (with delete), live transfer progress and speed, and a
 persistent transfer log.
 
 <!-- Optional: drop a screenshot here, e.g. ![screenshot](docs/screenshot.png) -->
@@ -58,10 +59,14 @@ workarounds needed.
 
 - Connect your device — it should appear in the **device** dropdown
   within a few seconds
-- Click the **destination** field to browse folders on the device (or
-  create new ones)
-- Drag files/folders from Finder onto the window, or click
-  **browse files or folders…** to pick them with a native dialog
+- **To push:** click the **destination** field to browse folders on
+  the device (or create new ones), then drag files/folders from Finder
+  onto the window, or click **browse files or folders…** to pick them
+  with a native dialog
+- **To pull:** click **pull files from device…**, browse to what you
+  want, and click the download icon next to any file or folder (or
+  "pull this whole folder" to grab everything in the current one) —
+  you'll be asked where to save it on your Mac
 - Watch progress, speed, and a per-batch summary in the transfer log
 
 ## For developers: building from source
